@@ -125,3 +125,18 @@ class TestDogPilotCurveBoostHold(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class TestDogPilotCurveBoostLaneChange(unittest.TestCase):
+  def test_off_during_a_lane_change(self):
+    """No boost while the model reports a lane change, even in a tight highway curve."""
+    v, k = 80 * MPH, 0.0022
+    ext = _Harness(_explorer_cp())
+    ext.human_turn_detector = _ForcedDetector(False)
+    ext.update_angle_params(_FakeParams({"DogPilotCurveBoost": b"1.3"}))
+    m = _model_steady(v, k)
+    m.meta.laneChangeState = 2
+    ext.model = m
+    for _ in range(60):
+      ext.update_angle_strategy(_CC(latActive=True), _CS(vEgoRaw=v, vEgo=v, yawRate=-k * v), _Actuators(curvature=k), ext.CP)
+    self.assertEqual(ext.bp_dp_boost, 1.0)

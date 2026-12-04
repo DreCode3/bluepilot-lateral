@@ -118,3 +118,22 @@ class TestDogPilotExitGainHold(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class TestDogPilotExitGainHoldDisengage(unittest.TestCase):
+  def test_disengaging_clears_the_hold(self):
+    """An exit hold armed in a curve does not carry over a disengagement."""
+    v = 30 * MPH
+    ext = _Harness(_explorer_cp())
+    ext.human_turn_detector = _ForcedDetector(False)
+    ext.update_angle_params(_FakeParams({"DogPilotExitGainHold": b"3.0"}))
+    k = 0.004
+    m = _Model()
+    m.orientationRate.z = [v * k] * 33
+    ext.model = m
+    for _ in range(int(3.0 / DT)):
+      ext.update_angle_strategy(_CC(latActive=True), _CS(vEgoRaw=v, vEgo=v, yawRate=-k * v), _Actuators(curvature=k), ext.CP)
+    self.assertTrue(ext.dp_exit_armed)
+    ext.update_angle_strategy(_CC(latActive=False), _CS(vEgoRaw=v, vEgo=v, yawRate=-k * v), _Actuators(curvature=k), ext.CP)
+    self.assertFalse(ext.dp_exit_armed)
+    self.assertEqual(ext.dp_exit_level, 0.0)
