@@ -30,6 +30,11 @@ PARAMS_KEYS_H = [
   '{"lane_change_factor_high_ang", {PERSISTENT | BACKUP, FLOAT, "1.0"}},',
   '{"custom_path_offset_ang", {PERSISTENT | BACKUP, FLOAT, "0.0"}},',
   '{"lane_centering_strength_ang", {PERSISTENT | BACKUP, FLOAT, "0.25"}},',
+  # DogPilot
+  '{"DogPilotCurveBoost", {PERSISTENT | BACKUP, FLOAT, "1.0"}},',
+  '{"DogPilotMidSpeedFactor", {PERSISTENT | BACKUP, FLOAT, "0.0"}},',
+  '{"DogPilotLookAhead", {PERSISTENT | BACKUP, FLOAT, "0.0"}},',
+  '{"DogPilotExitGainHold", {PERSISTENT | BACKUP, FLOAT, "0.0"}},',
   '{"FordPrefSteerAngleCurvature", {PERSISTENT | BACKUP, BOOL, "0"}},',
 ]
 
@@ -52,7 +57,7 @@ class TestSettingsManifest(unittest.TestCase):
   def test_per_frame_keys_are_what_hosts_publish(self):
     # hosts (bp-sunnypilot's controlsd) publish BP_LATERAL_PARAMS in CarControlSP.params
     self.assertEqual(BP_LATERAL_PARAMS, PER_FRAME_KEYS)
-    self.assertEqual((len(SETTINGS), len(PER_FRAME_KEYS)), (20, 19))
+    self.assertEqual((len(SETTINGS), len(PER_FRAME_KEYS)), (24, 23))  # DogPilot: +4
 
   def test_one_read_rule(self):
     """A published, parseable value is used; missing, empty or unparsable gives the default."""
@@ -91,6 +96,8 @@ class TestSettingsManifest(unittest.TestCase):
     self.assertEqual({s.key: s.range for s in SETTINGS if s.clamp}, {
       "FordLowSpeedFactor_ang": (0.5, 1.5), "FordHighSpeedFactor_ang": (0.5, 1.5), "FordHighSpeedDampening_ang": (0.25, 1.25),
       "lane_change_factor_high_ang": (0.85, 1.5), "custom_path_offset_ang": (-0.5, 0.5), "lane_centering_strength_ang": (0.0, 1.0),
+      # DogPilot (DogPilotMidSpeedFactor isn't clamped: 0 is off, the strategy clips the rest to 0.5-1.5)
+      "DogPilotCurveBoost": (1.0, 1.5), "DogPilotLookAhead": (0.0, 0.3), "DogPilotExitGainHold": (0.0, 5.0),
     })
 
   def test_read_kind_is_enforced(self):

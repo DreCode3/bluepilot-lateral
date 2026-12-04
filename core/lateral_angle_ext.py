@@ -66,6 +66,62 @@ _PSCM_DREF_M = (0.5, 0.95, 1.4, 2.075, 2.75, 3.875)
 # Default blend ratio validated on F-150 fleet data (0.5s lookup time).
 _FORD_PATH_ANGLE_BLEND_RATIO_DEFAULT = 0.50
 
+# DogPilot: high-demand boost. In tight curves the car delivers a falling share of the path angle it is sent
+# (~0.95 in ordinary curves, 0.65-0.85 above ~2 m/s^2 at highway speed), so it drifts wide. Scale the path
+# angle up only when the request itself is large: x1.0 up to 1.8 m/s^2, rising to ``DogPilotCurveBoost`` (max
+# multiplier, 1.0 = off) at 2.5 m/s^2, faded in from 40 to 50 mph. It acts after the deviation clip, so the
+# kappa_cmd that ford.h's shadow check sees is unchanged; the path-angle range and rate limits still apply.
+_DP_BOOST_ACCEL = (1.8, 2.5)                  # m/s^2 of requested lateral acceleration (|kappa_cmd| * v^2)
+_DP_BOOST_SPEEDS_MS = (40.0 * 0.44704, 50.0 * 0.44704)
+_DP_BOOST_MAX = 1.5
+# The boost level must not follow the request frame by frame: the request reacts to the car's motion, so in a
+# curve sitting in the 1.8-2.5 m/s^2 band it switched the boost on and off every ~3 s and the car swung ~0.9 m
+# across the lane (Oct 25 ramp). The level rises quickly, holds through dips while the curve is still under
+# way (request above _DP_BOOST_HOLD_ACCEL), and only falls fast once the request is low (the curve has ended).
+_DP_BOOST_RISE_PER_S = 2.0                    # level 0 -> 1 in 0.5 s
+_DP_BOOST_HOLD_ACCEL = 0.8                    # m/s^2: above this the curve is still under way
+_DP_BOOST_HOLD_FALL_PER_S = 0.15              # level fall while the curve is still under way
+_DP_BOOST_EXIT_FALL_PER_S = 1.5               # level fall once the request is below _DP_BOOST_HOLD_ACCEL
+
+# DogPilot: lane changes use stock BluePilot's low-speed gain (Low Speed Adjustment Factor capped at 1.0), so
+# the raised curve gain (1.30 x 1.5) doesn't make a 30 mph lane change overshoot and swing back. Eases in over
+# 0.5 s when a lane change starts and back out over 1.5 s after it ends.
+_DP_LC_IN_S, _DP_LC_OUT_S = 0.5, 1.5
+
+# DogPilot: mid-speed factor (param ``DogPilotMidSpeedFactor``, 0 = off). BluePilot blends one Low Speed Adjustment
+# Factor from 30 to 60 mph, so calming city steering (20-40 mph) also trimmed 45-60 mph curves. When set, the
+# blend above 35 mph is computed with this factor instead, handing over from the low-speed factor between 25 and
+# 35 mph (30-40 left 30-35 mph curves on the low-speed gain). Like the low-speed factor it acts after the deviation
+# clip, and lane changes cap it at 1.0 too.
+_DP_MID_HANDOVER_MS = (25.0 * 0.44704, 35.0 * 0.44704)
+_DP_MID_RANGE = (0.5, 1.5)
+
+# DogPilot: curve look-ahead (param ``DogPilotLookAhead``, s, 0 = off). On curve entry the predicted-curvature half of
+# the blend reads the model's yaw-rate plan only t_base (~0.2 s) ahead from 55 mph (stock VLT adds up to 0.10 s, and
+# only below 55 mph), while the planner's request reads ~0.43 s ahead. Logged highway curve entries: the car turns
+# 0.15 s after the road in left curves (24% of entries > 0.3 s late). With this set, the extra look-ahead is at least
+# this value at every speed (stock's kappa_factor taper and exit-biased blend still apply). Open-loop replay at
+# 0.25 s, 38 drives: half-rise 0.05 / 0.09 / 0.12 / 0.10 s earlier at 20-35 / 35-50 / 50-65 / 65-90 mph, no overshoot
+# change, straight-road command noise +1-10%.
+_DP_LOOKAHEAD_MAX_S = 0.30
+
+# DogPilot: exit gain hold (param ``DogPilotExitGainHold``, s, 0 = off). The path-angle gain switches from the
+# low-curvature to the high-curvature value as |kappa_cmd| crosses 0.0007-0.001 1/m (about 1.0 vs 1.3 x Low Speed
+# Adjustment Factor in town). On every curve exit the request falls through that band, so the tail of the unwind gets
+# the low gain: logged 20-45 mph exits, command 0.72-0.82 of the in-curve gain and the car 0.66-0.78 of the request
+# (1.11 inside the curve), 0.70-0.73 at 45-60 mph; the car straightens early and drifts outside before re-centring.
+# When set, after a real curve (request above _DP_EXIT_ARM_ACCEL for _DP_EXIT_ARM_S) the gain blend uses a peak-held
+# |kappa| that comes down by 0.001 1/m over this many seconds, so the in-curve gain carries through the exit; the hold
+# ends once the request is back under the band and the held value has caught up. Never during a lane change. Acts
+# after the deviation clip, like the speed factors. Highway exits don't drop (and are clean), so the hold fades out
+# from 55 to 65 mph. Open-loop on 16 drives at 3 s: exit-tail command x1.30 at 20-45 mph, x1.24 at 45-60; straights
+# away from curves changed on 5-7% of frames by <= 0.08 m/s^2.
+_DP_EXIT_V_MS = (55.0 * 0.44704, 65.0 * 0.44704)
+_DP_EXIT_ARM_ACCEL = 0.6
+_DP_EXIT_ARM_S = 1.0
+_DP_EXIT_HOLD_RANGE = (0.0, 5.0)
+_DP_GAIN_BAND = (0.0007, 0.001)
+
 # Variable lookup time (VLT): curvature_lookup_time adapts to speed and curvature magnitude.
 # t_lookup = t_base + t_extra_max × speed_factor(v) × kappa_factor(|κ|)
 # t_base = liveDelay.lateralDelay + DT_MDL — always matches the planner's pre-compensation floor.
@@ -137,6 +193,11 @@ ANGLE_SETTINGS = (
   ("enable_lane_full_mode_ang", "enable_lane_full_mode_ang"),  # off: the trim ignores the lane lines (offset only)
   ("custom_path_offset_ang", "custom_path_offset_ang"),
   ("lane_centering_strength_ang", "lane_centering_strength_ang"),
+  # DogPilot (see _DP_*): read like BluePilot's own settings, published per frame by the host
+  ("dp_curve_boost", "DogPilotCurveBoost"),
+  ("dp_mid_speed_factor_raw", "DogPilotMidSpeedFactor"),
+  ("dp_lookahead", "DogPilotLookAhead"),
+  ("dp_exit_hold_s", "DogPilotExitGainHold"),
 )
 
 
@@ -190,6 +251,14 @@ class LateralAngleExt:
     self.stall_blip_count = 0         # pulses fired this stall episode
     self.angle_stall_blip_active = False
     self.press_timer_s = 0.0          # continuous steeringPressed time, for the hand-off blip
+    # DogPilot state (settings are in ANGLE_SETTINGS)
+    self.dp_mid_speed_factor = 0.0  # 0 = off, else clipped to _DP_MID_RANGE (see _DP_MID_*)
+    self.dp_exit_arm_s = 0.0
+    self.dp_exit_armed = False
+    self.dp_exit_level = 0.0
+    self.bp_dp_boost = 1.0
+    self.dp_boost_level = 0.0  # 0..1 share of the boost (see _DP_BOOST_*)
+    self.dp_lc_weight = 0.0  # 1.0 = lane-change gain (see _DP_LC_*)
 
   def update_angle_params(self, params):
     """Sets per-platform gain defaults and reads user angle-tuning params."""
@@ -207,6 +276,27 @@ class LateralAngleExt:
     if params is not None:
       for attr, key in ANGLE_SETTINGS:
         setattr(self, attr, value(params, key))
+      _raw = self.dp_mid_speed_factor_raw  # DogPilot: 0 = off, else clipped (see _DP_MID_*)
+      self.dp_mid_speed_factor = 0.0 if _raw <= 0.0 else float(clip(_raw, *_DP_MID_RANGE))
+
+  def _dp_exit_hold(self, k, v_ego):
+    """DogPilot: (held |kappa|, weight) for the gain blend after a curve (see _DP_EXIT_*); weight 0 = not holding."""
+    if self.dp_exit_hold_s <= 0.0 or self.lane_change:
+      self.dp_exit_arm_s, self.dp_exit_armed, self.dp_exit_level = 0.0, False, k
+      return k, 0.0
+    self.dp_exit_arm_s = self.dp_exit_arm_s + _STEER_DT if k * v_ego * v_ego > _DP_EXIT_ARM_ACCEL else 0.0
+    if self.dp_exit_arm_s >= _DP_EXIT_ARM_S:
+      self.dp_exit_armed = True
+    if not self.dp_exit_armed:
+      self.dp_exit_level = k
+      return k, 0.0
+    if k >= self.dp_exit_level:
+      self.dp_exit_level = k
+    else:
+      self.dp_exit_level = max(k, self.dp_exit_level - _DP_GAIN_BAND[1] / self.dp_exit_hold_s * _STEER_DT)
+    if self.dp_exit_level <= k + 1e-12 and k < _DP_GAIN_BAND[0]:
+      self.dp_exit_armed = False
+    return self.dp_exit_level, float(interp(v_ego, _DP_EXIT_V_MS, [1.0, 0.0]))
 
   def update_angle_strategy(self, CC, CS, actuators):
     """
@@ -215,6 +305,10 @@ class LateralAngleExt:
     in the curvature domain (kappa_cmd), not on c0. c2 and c3 are zero.
     Blended κ is not passed through Ford c2 rate / DBC limits (those target the curvature actuator).
     """
+    if not CC.latActive:
+      self.dp_boost_level = 0.0  # DogPilot: boost hold restarts from zero on every engagement
+      self.dp_exit_arm_s, self.dp_exit_armed, self.dp_exit_level = 0.0, False, 0.0  # DogPilot: exit hold too
+
     v_ego = float(CS.out.vEgoRaw)
     d_ref = pscm_d_ref_m(v_ego)  # noqa: F841  # BluePilot: unused today; kept verbatim from bp-dev
 
@@ -373,7 +467,10 @@ class LateralAngleExt:
       _kappa_factor = 1.0  # curve deepening ahead: full extra lookahead for gradual entry
     else:
       _kappa_factor = float(interp(abs(desired_curvature), [_VLT_KAPPA_FULL, _VLT_KAPPA_TAPER], [1.0, 0.0]))
-    curvature_lookup_time = _t_base + self.vlt_extra_max * _speed_factor * _kappa_factor
+    _t_extra = self.vlt_extra_max * _speed_factor
+    if self.dp_lookahead > 0.0:  # DogPilot: curve look-ahead (see _DP_LOOKAHEAD_MAX_S)
+      _t_extra = max(_t_extra, self.dp_lookahead)
+    curvature_lookup_time = _t_base + _t_extra * _kappa_factor
     self.bp_curvature_lookup_time = curvature_lookup_time
 
     predicted_curvature = 0.0
@@ -469,12 +566,44 @@ class LateralAngleExt:
     self.low_gain_calc = interp(
       v_ego, [13.5, 26.82], [1.0, (self.path_angle_gain_lowC_highV * self.user_dampening_factor)]
     )
-    self.high_gain_calc = interp(v_ego, [13.5, 26.82], [(1.30 * self.low_speed_curv_factor), (self.path_angle_gain_highC_highV * self.high_speed_curv_factor)])
+    # DogPilot: ease toward stock low-speed gain during lane changes (see _DP_LC_*)
+    if self.lane_change:
+      self.dp_lc_weight = min(1.0, self.dp_lc_weight + _STEER_DT / _DP_LC_IN_S)
+    else:
+      self.dp_lc_weight = max(0.0, self.dp_lc_weight - _STEER_DT / _DP_LC_OUT_S)
+    _low_factor = self.low_speed_curv_factor
+    _low_factor += (min(_low_factor, 1.0) - _low_factor) * self.dp_lc_weight
+    _high_gain = self.path_angle_gain_highC_highV * self.high_speed_curv_factor
+    self.high_gain_calc = interp(v_ego, [13.5, 26.82], [(1.30 * _low_factor), _high_gain])
+    if self.dp_mid_speed_factor > 0.0:  # DogPilot: separate mid-speed factor (see _DP_MID_*)
+      _mid_factor = self.dp_mid_speed_factor
+      _mid_factor += (min(_mid_factor, 1.0) - _mid_factor) * self.dp_lc_weight
+      _mid_gain = interp(v_ego, [13.5, 26.82], [(1.30 * _mid_factor), _high_gain])
+      _w = float(interp(v_ego, _DP_MID_HANDOVER_MS, [0.0, 1.0]))
+      self.high_gain_calc = self.high_gain_calc + (_mid_gain - self.high_gain_calc) * _w
 
     # As the curve gets bigger, we will need a little boost to the signal to to not understeer
     self.curvature_factor = interp(abs(kappa_cmd), [0.0007, 0.001], [self.low_gain_calc, self.high_gain_calc])
+    _k_held, _w_held = self._dp_exit_hold(abs(kappa_cmd), v_ego)  # DogPilot: exit gain hold (see _DP_EXIT_*)
+    if _w_held > 0.0:
+      _f_held = interp(_k_held, list(_DP_GAIN_BAND), [self.low_gain_calc, self.high_gain_calc])
+      self.curvature_factor += _w_held * (_f_held - self.curvature_factor)
 
     path_angle_calc = kappa_cmd * v_ego * self.curvature_factor
+    # DogPilot: high-demand boost (see _DP_BOOST_*)
+    self.bp_dp_boost = 1.0
+    if self.dp_curve_boost > 1.0 and not self.lane_change:
+      _a_req = abs(kappa_cmd) * v_ego * v_ego
+      _boost_target = float(interp(_a_req, _DP_BOOST_ACCEL, [0.0, 1.0])) * float(interp(v_ego, _DP_BOOST_SPEEDS_MS, [0.0, 1.0]))
+      if _boost_target >= self.dp_boost_level:
+        self.dp_boost_level = min(_boost_target, self.dp_boost_level + _DP_BOOST_RISE_PER_S * _STEER_DT)
+      else:
+        _fall = _DP_BOOST_HOLD_FALL_PER_S if _a_req > _DP_BOOST_HOLD_ACCEL else _DP_BOOST_EXIT_FALL_PER_S
+        self.dp_boost_level = max(_boost_target, self.dp_boost_level - _fall * _STEER_DT)
+      self.bp_dp_boost = 1.0 + (self.dp_curve_boost - 1.0) * self.dp_boost_level
+      path_angle_calc *= self.bp_dp_boost
+    else:
+      self.dp_boost_level = 0.0
     path_angle = path_angle_calc
 
     # PSCM authority limit clamp.

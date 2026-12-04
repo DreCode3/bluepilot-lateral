@@ -74,6 +74,20 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("lane_centering_strength_ang", float, 0.25, PER_FRAME, "Lane Centering Strength",
           "How much authority the lane centering trim has vs. the model's own path (0.0-1.0).",
           range=(0.0, 1.0), clamp=True),
+  # DogPilot: angle-mode experiments (lateral_angle_ext.py _DP_*). Defaults are off; the menu lives in DogPilot's
+  # lateral settings page and the values are logged in modeld's dogpilot_settings line.
+  Setting("DogPilotCurveBoost", float, 1.0, PER_FRAME, "DogPilot: Tight-Curve Boost",
+          "Max path-angle multiplier in tight curves (1.8-2.5 m/s^2 requested), faded in from 40 to 50 mph. 1.0 = off.",
+          range=(1.0, 1.5), clamp=True),
+  Setting("DogPilotMidSpeedFactor", float, 0.0, PER_FRAME, "DogPilot: Mid-Speed Factor",
+          "Low Speed Adjustment Factor used above 35 mph (handover 25-35 mph). 0 = off; otherwise 0.5-1.5.",
+          range=(0.0, 1.5)),
+  Setting("DogPilotLookAhead", float, 0.0, PER_FRAME, "DogPilot: Curve Look-Ahead",
+          "Minimum extra look-ahead (s) of the predicted-curvature blend at every speed. 0 = off.",
+          range=(0.0, 0.3), clamp=True),
+  Setting("DogPilotExitGainHold", float, 0.0, PER_FRAME, "DogPilot: Exit Gain Hold",
+          "Seconds over which the in-curve gain is held through a curve exit, faded out 55-65 mph. 0 = off.",
+          range=(0.0, 5.0), clamp=True),
   Setting("FordPrefSteerAngleCurvature", bool, False, STARTUP, "Use Pinion Yaw Sensor",
           "Measures how the car is turning from the steering pinion angle sensor instead of a faulty RCM yaw sensor " +
           '(symptoms: "Turn Exceeds Steering Limit" warnings, weak curve tracking, "Service AdvanceTrac"). Check with ' +
