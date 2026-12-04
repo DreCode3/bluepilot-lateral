@@ -16,7 +16,8 @@ from ...car.ford import fordcan
 from ...car.ford.interface import CarInterface
 from ...car.ford.values import CAR, FordFlags
 from ..core.carcontroller_ext import BluePilotLateral
-from ..core.lateral_angle_ext import FORD_DBC_PATH_ANGLE_MAX, FORD_DBC_PATH_ANGLE_MIN, PATH_ANGLE_LIMIT
+from ..core.lateral_angle_ext import (FORD_DBC_PATH_ANGLE_MAX, FORD_DBC_PATH_ANGLE_MIN, FORD_HOST_PATH_ANGLE_MAX,
+                                      FORD_HOST_PATH_ANGLE_MIN, PATH_ANGLE_LIMIT)
 from ..core.lateral_curv_ext import PrimaryLateralControl
 from ..core.values_ext import FordSafetyFlagsSP
 from .test_lat_ctl2_checksum import DBC_NAME, _raw
@@ -54,6 +55,8 @@ def _step(bp, CP, request):
 class TestPathAngleWireRange(unittest.TestCase):
   def test_limit_fits_the_signal_both_ways(self):
     self.assertEqual(PATH_ANGLE_LIMIT, min(-FORD_DBC_PATH_ANGLE_MIN, FORD_DBC_PATH_ANGLE_MAX))
+    # DogPilot: the strategy's own range is the signal's, mirrored (the car controller sends -path_angle)
+    self.assertEqual((FORD_HOST_PATH_ANGLE_MIN, FORD_HOST_PATH_ANGLE_MAX), (-FORD_DBC_PATH_ANGLE_MAX, -FORD_DBC_PATH_ANGLE_MIN))
     sig = next(m for m in DBC(DBC_NAME).msgs.values() if m.name == "LateralMotionControl2").sigs["LatCtlPath_An_Actl"]
     self.assertAlmostEqual(sig.offset, FORD_DBC_PATH_ANGLE_MIN, places=9)
     self.assertAlmostEqual((2 ** sig.size - 1) * sig.factor + sig.offset, FORD_DBC_PATH_ANGLE_MAX, places=9)
@@ -62,11 +65,13 @@ class TestPathAngleWireRange(unittest.TestCase):
     """Approach the limit as a turn does, a little under it and then asked for much more, on each side. Every frame's
     wire value is the command negated, never the other end of the range.
 
-    The approach stops just short of where the strategy stops letting the path angle grow (0.471 on the positive
-    side, 0.45 on the negative), so the next frame is one full rate step further before the clamp: 0.523 on the
-    positive side, which is past the wire's -0.5, and -0.503 on the negative side. Both are held at the limit."""
-    for platform in (CAR.FORD_EXPEDITION_MK4, CAR.FORD_ESCAPE_MK4):
-      for side, approach in ((1, 0.468), (-1, 0.448)):
+    DogPilot: each side has the signal's own limit, mirrored: +0.5 here (-0.5 on the wire) and -0.5235 here (+0.5235 on
+    the wire, the top of the signal). The approach stops just short of where the strategy stops letting the path angle
+    grow (90% of each limit: 0.45 on the positive side, 0.471 on the negative), so the next frame is one full rate step
+    further before the clamp: 0.503 on the positive side and -0.524 on the negative. Both are held at their limit."""
+    limits = {1: FORD_HOST_PATH_ANGLE_MAX, -1: -FORD_HOST_PATH_ANGLE_MIN}
+    for platform in (CAR.FORD_EXPEDITION_MK4, CAR.FORD_ESCAPE_MK4, CAR.FORD_EXPLORER_MK6):
+      for side, approach in ((1, 0.448), (-1, 0.469)):
         with self.subTest(platform=str(platform), side=side):
           bp, CP = _lateral(platform)
           # what one unit of requested curvature commands, once settled (the high-curvature gain at this speed)
@@ -82,13 +87,14 @@ class TestPathAngleWireRange(unittest.TestCase):
             path_angle, wire = _step(bp, CP, request)
             seen.append(path_angle)
             self.assertAlmostEqual(wire, -path_angle, delta=RESOLUTION / 2 + 1e-9)
-            self.assertLessEqual(abs(path_angle), PATH_ANGLE_LIMIT)
-            self.assertLessEqual(abs(wire), PATH_ANGLE_LIMIT + 1e-9)
+            self.assertLessEqual(side * path_angle, limits[side])
+            self.assertGreaterEqual(wire, FORD_DBC_PATH_ANGLE_MIN - 1e-9)
+            self.assertLessEqual(wire, FORD_DBC_PATH_ANGLE_MAX + 1e-9)
             if abs(path_angle) > RESOLUTION:
               self.assertEqual(wire > 0, path_angle < 0, "the wire value turns the same way as the command")
           # the approach really got there, and the frame after it asked for a full rate step more: held at the limit
           self.assertAlmostEqual(side * seen[39], approach, delta=0.002)
-          self.assertEqual(side * seen[-1], PATH_ANGLE_LIMIT)
+          self.assertEqual(side * seen[-1], limits[side])
 
 
 if __name__ == "__main__":

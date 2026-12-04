@@ -57,6 +57,11 @@ FORD_DBC_PATH_ANGLE_MAX = 0.5235
 # way. The other side keeps the -0.5 it had, so both directions have the same limit and the wire never carries more
 # than +-0.5.
 PATH_ANGLE_LIMIT = -FORD_DBC_PATH_ANGLE_MIN
+# DogPilot: the signal's own range, in this file's sign. Left turns (negative here, positive on the wire) get the
+# signal's full +0.5235; right turns keep -0.5 on the wire. Panda's ford.h accepts the full DBC range in angle mode,
+# so the wire stays inside both the signal and the safety check either way (test_path_angle_wire_range.py).
+FORD_HOST_PATH_ANGLE_MIN = -FORD_DBC_PATH_ANGLE_MAX   # -0.5235 = wire +0.5235 (left)
+FORD_HOST_PATH_ANGLE_MAX = -FORD_DBC_PATH_ANGLE_MIN   # +0.5 = wire -0.5 (right)
 
 
 # PSCM d_ref (m) vs speed (m/s) — 6 points; above ~55.6 m/s use plateau + optional cap to 5 m.
@@ -496,8 +501,9 @@ class LateralAngleExt:
     # That caused a positive-feedback flat-line: under-steer → CtrSat → path_angle frozen → more under-steer.
     # Use DBC-limit proximity instead: only block when path_angle is already near the ±0.5 rad CAN limits,
     # which is the only condition where the anti-snap unwind rate cap makes physical sense.
-    _dbc_sat = (self.shared.path_angle_last >= FORD_DBC_PATH_ANGLE_MAX * 0.90 or
-                self.shared.path_angle_last <= FORD_DBC_PATH_ANGLE_MIN * 0.90)
+    # DogPilot: the saturation band in this file's sign (the signal's limits mirrored, as the clamp below)
+    _dbc_sat = (self.shared.path_angle_last >= FORD_HOST_PATH_ANGLE_MAX * 0.90 or
+                self.shared.path_angle_last <= FORD_HOST_PATH_ANGLE_MIN * 0.90)
     _in_hard_sat = _pscm_lim >= 2 or _dbc_sat
     # BluePilot: per-call delta threshold. The original 0.002 was authored 2026-05-07 on
     # bp-sid-simple (9c3d000fd), which ran STEER_STEP=1 (true 100Hz, switched 2026-04-22) -- so it
@@ -625,7 +631,7 @@ class LateralAngleExt:
     elif _pscm_lim >= 1:  # LimitClose (F150/non-angle-mode only): block increases only
       path_angle = float(clip(path_angle, -abs(self.shared.path_angle_last), abs(self.shared.path_angle_last)))
 
-    path_angle = min(PATH_ANGLE_LIMIT, max(-PATH_ANGLE_LIMIT, path_angle))
+    path_angle = min(FORD_HOST_PATH_ANGLE_MAX, max(FORD_HOST_PATH_ANGLE_MIN, path_angle))  # DogPilot: full range left
 
     # Soft ROC limit — unconditional, slightly tighter than ford.h, applied before the
     # hardware bypass in ford.h is re-enabled.  Lets us observe whether the limit would
